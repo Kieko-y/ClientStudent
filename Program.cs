@@ -1,43 +1,48 @@
 ﻿//ip - 48.102.49.100
 //port - 7443
+using InventoryModule;
+using InventoryModule.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ReflectionIPAddress;
 using Renci.SshNet;
 using Renci.SshNet.Messages;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using static System.Net.Mime.MediaTypeNames;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using ReflectionIPAddress;
 
 namespace ClientStudent
 {
     public class Program
     {
         
-        public static IPAddress ip_address = IPAddress.Parse("48.102.49.100");//ИЗМЕНИТЬ
-        static int port = 7443;  //ИЗМЕНИТЬ
+        public static IPAddress ip_address = IPAddress.Parse("178.34.150.129");//ИЗМЕНИТЬ
+        static int port = 67;  //ИЗМЕНИТЬ
         public static string user = "user";
         static async Task Main(string[] args)
         {
-            //var services = new PublicAddressReflectionServices()
-            //    .AddService<IpifyService>()
-            //    .AddService<SeeIPService>()
-            //    .AddService<IP6MeService>();
-            //var user = await services.ReflectIPv4Async();
+            ////var services = new PublicAddressReflectionServices()
+            ////    .AddService<IpifyService>()
+            ////    .AddService<SeeIPService>()
+            ////    .AddService<IP6MeService>();
+            ////var user = await services.ReflectIPv4Async();
 
-        //    var host = Host.CreateDefaultBuilder(args)
-        //.UseWindowsService()
-        //.ConfigureServices(s => s.AddHostedService<AgentWorker>())
-        //.Build();
+            ////    var host = Host.CreateDefaultBuilder(args)
+            ////.UseWindowsService()
+            ////.ConfigureServices(s => s.AddHostedService<AgentWorker>())
+            ////.Build();
 
-        //    await host.RunAsync();                        // ← строка 6: запускаем
-            while (true)
-            {
-                await ListenAsync();
-            }
+            ////    await host.RunAsync();                        // ← строка 6: запускаем
+            ////while (true)
+            ////{
+            ////    await ListenAsync();
+            ////}
+            Console.WriteLine(await CollectHardwareInfoAsync());
+                       
         }
 
         //Соединение и получение от сервера сервером
@@ -134,6 +139,129 @@ namespace ClientStudent
         public static async Task Distribution(JsonGet command)
         {
             
+        }
+
+        public static async Task<string> CollectHardwareInfoAsync(
+            double durationSeconds = 10,
+            double intervalSeconds = 1,
+            string? storageDirectory = null,
+            CancellationToken ct = default)
+        {
+            // --- 1. Инициализация ---
+            var settings = new ModuleSettings
+            {
+                StorageDirectory = storageDirectory ?? ModuleSettings.ResolveDefaultStorageDirectory()
+            };
+            await using var module = new InventoryModuleService();
+            await module.InitializeAsync(settings);
+
+            // --- 2. Запуск замера ---
+            var info = await module.StartMeasurementAsync(new MeasurementRequest
+            {
+                DurationSeconds = durationSeconds,
+                IntervalSeconds = intervalSeconds,
+                IncludeHardware = true,
+                IncludeSoftware = false,   // только железо
+                DetectEvents = false
+            });
+
+            // --- 3. Ожидание завершения ---
+            MeasurementDetails? details = null;
+            var deadline = DateTime.UtcNow.AddSeconds(durationSeconds + 120);
+            while (DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                details = await module.GetMeasurementAsync(info.Id);
+                if (details is not null && details.Info.Status != MeasurementStatus.Running)
+                    break;
+                await Task.Delay(500, ct);
+            }
+
+            if (details is null ||
+                details.Info.Status != MeasurementStatus.Completed ||
+                details.Result?.Hardware is null)
+            {
+                try { await module.CancelMeasurementAsync(info.Id); } catch { }
+                return $"Замер не завершён. Статус: {details?.Info.Status}, ошибка: {details?.Info.Error}";
+            }
+
+            // --- 4. Форматирование всего железа в одну строку ---
+            var sb = new StringBuilder();
+
+            void DumpSection(string name, object? section)
+            {
+                sb.AppendLine($"=== {name} ===");
+                if (section is null) { sb.AppendLine("  (null)"); sb.AppendLine(); return; }
+
+                var t = section.GetType();
+                var availableProp = t.GetProperty("Available");
+                var noteProp = t.GetProperty("Note");
+                var itemsProp = t.GetProperty("Items");
+
+                if (availableProp is not null && itemsProp is not null)
+                {
+                    var available = availableProp.GetValue(section);
+                    sb.AppendLine($"Доступно: {available}");
+                    if (noteProp?.GetValue(section) is string note && !string.IsNullOrEmpty(note))
+                        sb.AppendLine($"Примечание: {note}");
+
+                    if (itemsProp.GetValue(section) is System.Collections.IEnumerable items)
+                    {
+                        int idx = 0;
+                        foreach (var item in items)
+                        {
+                            idx++;
+                            sb.AppendLine($"  [{idx}]");
+                            if (item is null) { sb.AppendLine("    (null)"); continue; }
+
+                            foreach (var p in item.GetType().GetProperties())
+                            {
+                                // ПРОПУСКАЕМ индексаторы, которые требуют параметров
+                                if (p.GetIndexParameters().Length > 0)
+                                    continue;
+
+                                try
+                                {
+                                    sb.AppendLine($"    {p.Name}: {p.GetValue(item) ?? "null"}");
+                                }
+                                catch (TargetParameterCountException)
+                                {
+                                    // На всякий случай — пропускаем проблемное свойство
+                                    sb.AppendLine($"    {p.Name}: (ошибка чтения)");
+                                }
+                            }
+                        }
+                        if (idx == 0) sb.AppendLine("  (элементов нет)");
+                    }
+                }
+                else
+                {
+                    // простой объект, не ListSection<T>
+                    foreach (var p in t.GetProperties())
+                    {
+                        if (p.GetIndexParameters().Length > 0)
+                            continue;
+
+                        try
+                        {
+                            sb.AppendLine($"  {p.Name}: {p.GetValue(section) ?? "null"}");
+                        }
+                        catch (TargetParameterCountException)
+                        {
+                            sb.AppendLine($"  {p.Name}: (ошибка чтения)");
+                        }
+                    }
+                }
+                sb.AppendLine();
+            }
+
+            var hw = details.Result.Hardware;
+            foreach (var prop in hw.GetType().GetProperties())
+            {
+                DumpSection(prop.Name, prop.GetValue(hw));
+            }
+
+            return sb.ToString();
         }
     }
 }
