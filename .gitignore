@@ -173,7 +173,7 @@ DocProject/Help/*.HxC
 DocProject/Help/*.hhc
 DocProject/Help/*.hhk
 DocProject/Help/*.hhp
-DocProject/Help/Html2
+DocProject/Help/*.Htm
 DocProject/Help/html
 
 # Click-Once directory
@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Local NuGet package for InventoryModule
+!nuget.config
+!nuget-local/
+!nuget-local/*.nupkg

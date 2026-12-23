@@ -1,4 +1,3 @@
 <Solution>
-  <Project Path="../InventoryModuleCore/src/InventoryModule/InventoryModule.csproj" />
   <Project Path="ClientStudent.csproj" />
 </Solution>
