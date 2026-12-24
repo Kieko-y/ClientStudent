@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using ReflectionIPAddress;
 using Renci.SshNet;
 using Renci.SshNet.Messages;
+using System.Collections;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -20,8 +21,8 @@ namespace ClientStudent
     public class Program
     {
         
-        public static IPAddress ip_address = IPAddress.Parse("178.34.150.129");//ИЗМЕНИТЬ
-        static int port = 67;  //ИЗМЕНИТЬ
+        public static IPAddress ip_address = IPAddress.Parse("48.102.49.100");//ИЗМЕНИТЬ
+        static int port = 7443;  //ИЗМЕНИТЬ
         public static string user = "user";
         static async Task Main(string[] args)
         {
@@ -37,12 +38,10 @@ namespace ClientStudent
             ////.Build();
 
             ////    await host.RunAsync();                        // ← строка 6: запускаем
-            ////while (true)
-            ////{
-            ////    await ListenAsync();
-            ////}
-            Console.WriteLine(await CollectHardwareInfoAsync());
-                       
+            while (true)
+            {
+                await ListenAsync();
+            }
         }
 
         //Соединение и получение от сервера сервером
@@ -52,34 +51,37 @@ namespace ClientStudent
             {
                 try
                 {
+
                     using var client = new TcpClient();
                     await client.ConnectAsync(ip_address, port);
                     using var stream = client.GetStream();
                     var buffer = new byte[8192];
-
-                    while (true)
+                    try 
                     {
-                        int read;
-                        try { read = await stream.ReadAsync(buffer/*, ct*/); }
-                        catch { break; }
-                        if (read == 0) break;
+                        while (true)
+                        {
+                            int read;
+                            try { read = await stream.ReadAsync(buffer/*, ct*/); }
+                            catch { break; }
+                            if (read == 0) break;
 
-                        var text = Encoding.UTF8.GetString(buffer, 0, read);
+                            var text = Encoding.UTF8.GetString(buffer, 0, read);
 
-                        using var doc = JsonDocument.Parse(text); // принимает любой JSON
-                        await (Task.Run(() => JsonUnPack(doc, stream)));
+                            using var doc = JsonDocument.Parse(text); // принимает любой JSON
+                            await (Task.Run(() => JsonUnPack(doc, stream)));
+                        }
                     }
-                }
-                catch(JsonException)
-                {
-                    //var ex = new JsonExceptions
-                    //{
-                    //    id = user.ToString(),
-                    //    message = "JsonException",
-                    //    time = DateTime.Now.ToString()
-                    //};
-                    //string json = JsonSerializer.Serialize(ex);
-                    //await WriterAsync(json, stream);
+                    catch (JsonException)
+                    {
+                        var ex = new JsonExceptions
+                        {
+                            id = user.ToString(),
+                            message = "JsonException",
+                            time = DateTime.Now.ToString()
+                        };
+                        string json = JsonSerializer.Serialize(ex);
+                        await WriterAsync(json, stream);
+                    }
                 }
                 catch
                 {
@@ -112,7 +114,9 @@ namespace ClientStudent
                     string json = JsonSerializer.Serialize(ex);
                     await WriterAsync(json, stream);
                 }
-                else { await Distribution(cmd);
+                else 
+                { 
+                    
                     var ex = new JsonExceptions                     //ПРОВЕРКА
                     {
                         id = user.ToString(),
@@ -121,6 +125,7 @@ namespace ClientStudent
                     };
                     string json = JsonSerializer.Serialize(ex);
                     await WriterAsync(json, stream);
+                    await Distribution(cmd, stream);
                 }
 
             }
@@ -136,16 +141,23 @@ namespace ClientStudent
                 await WriterAsync(json, stream);
             }
         }
-        public static async Task Distribution(JsonGet command)
+        public static async Task Distribution(JsonGet command, NetworkStream stream)
         {
-            
+            switch (command.Module)
+            {
+                case "InventoryModule":
+                    await CollectHardwareInfoAsync(stream, user);
+                    break;
+            }
         }
 
-        public static async Task<string> CollectHardwareInfoAsync(
-            double durationSeconds = 10,
-            double intervalSeconds = 1,
-            string? storageDirectory = null,
-            CancellationToken ct = default)
+        public static async Task CollectHardwareInfoAsync(
+                NetworkStream stream,
+                string? user = null,
+                double durationSeconds = 10,
+                double intervalSeconds = 1,
+                string? storageDirectory = null,
+                CancellationToken ct = default)
         {
             // --- 1. Инициализация ---
             var settings = new ModuleSettings
@@ -161,7 +173,7 @@ namespace ClientStudent
                 DurationSeconds = durationSeconds,
                 IntervalSeconds = intervalSeconds,
                 IncludeHardware = true,
-                IncludeSoftware = false,   // только железо
+                IncludeSoftware = false,
                 DetectEvents = false
             });
 
@@ -177,91 +189,102 @@ namespace ClientStudent
                 await Task.Delay(500, ct);
             }
 
+            string message;
+
             if (details is null ||
                 details.Info.Status != MeasurementStatus.Completed ||
                 details.Result?.Hardware is null)
             {
                 try { await module.CancelMeasurementAsync(info.Id); } catch { }
-                return $"Замер не завершён. Статус: {details?.Info.Status}, ошибка: {details?.Info.Error}";
+                message = $"Замер не завершён. Статус: {details?.Info.Status}, ошибка: {details?.Info.Error}";
             }
-
-            // --- 4. Форматирование всего железа в одну строку ---
-            var sb = new StringBuilder();
-
-            void DumpSection(string name, object? section)
+            else
             {
-                sb.AppendLine($"=== {name} ===");
-                if (section is null) { sb.AppendLine("  (null)"); sb.AppendLine(); return; }
+                // --- 4. Всё железо в одну строку через ';' ---
+                var parts = new List<string>();
 
-                var t = section.GetType();
-                var availableProp = t.GetProperty("Available");
-                var noteProp = t.GetProperty("Note");
-                var itemsProp = t.GetProperty("Items");
-
-                if (availableProp is not null && itemsProp is not null)
+                string DumpSection(string name, object? section)
                 {
-                    var available = availableProp.GetValue(section);
-                    sb.AppendLine($"Доступно: {available}");
-                    if (noteProp?.GetValue(section) is string note && !string.IsNullOrEmpty(note))
-                        sb.AppendLine($"Примечание: {note}");
+                    var sb = new StringBuilder();
+                    sb.Append(name).Append(':');
 
-                    if (itemsProp.GetValue(section) is System.Collections.IEnumerable items)
+                    if (section is null)
                     {
-                        int idx = 0;
-                        foreach (var item in items)
-                        {
-                            idx++;
-                            sb.AppendLine($"  [{idx}]");
-                            if (item is null) { sb.AppendLine("    (null)"); continue; }
+                        sb.Append("null");
+                        return sb.ToString();
+                    }
 
-                            foreach (var p in item.GetType().GetProperties())
+                    var t = section.GetType();
+                    var availableProp = t.GetProperty("Available");
+                    var noteProp = t.GetProperty("Note");
+                    var itemsProp = t.GetProperty("Items");
+
+                    if (availableProp is not null && itemsProp is not null)
+                    {
+                        sb.Append($"Available={availableProp.GetValue(section)}");
+
+                        if (noteProp?.GetValue(section) is string note && !string.IsNullOrEmpty(note))
+                            sb.Append($",Note={note}");
+
+                        if (itemsProp.GetValue(section) is IEnumerable items)
+                        {
+                            int idx = 0;
+                            foreach (var item in items)
                             {
-                                // ПРОПУСКАЕМ индексаторы, которые требуют параметров
-                                if (p.GetIndexParameters().Length > 0)
-                                    continue;
+                                idx++;
+                                sb.Append($",[{idx}]");
+                                if (item is null) { sb.Append("null"); continue; }
 
-                                try
+                                var props = new List<string>();
+                                foreach (var p in item.GetType().GetProperties())
                                 {
-                                    sb.AppendLine($"    {p.Name}: {p.GetValue(item) ?? "null"}");
+                                    if (p.GetIndexParameters().Length > 0) continue;
+                                    try { props.Add($"{p.Name}={p.GetValue(item) ?? "null"}"); }
+                                    catch (TargetParameterCountException) { props.Add($"{p.Name}=error"); }
                                 }
-                                catch (TargetParameterCountException)
-                                {
-                                    // На всякий случай — пропускаем проблемное свойство
-                                    sb.AppendLine($"    {p.Name}: (ошибка чтения)");
-                                }
+                                sb.Append(string.Join(",", props));
                             }
+                            if (idx == 0) sb.Append(",none");
                         }
-                        if (idx == 0) sb.AppendLine("  (элементов нет)");
                     }
-                }
-                else
-                {
-                    // простой объект, не ListSection<T>
-                    foreach (var p in t.GetProperties())
+                    else
                     {
-                        if (p.GetIndexParameters().Length > 0)
-                            continue;
-
-                        try
+                        var props = new List<string>();
+                        foreach (var p in t.GetProperties())
                         {
-                            sb.AppendLine($"  {p.Name}: {p.GetValue(section) ?? "null"}");
+                            if (p.GetIndexParameters().Length > 0) continue;
+                            try { props.Add($"{p.Name}={p.GetValue(section) ?? "null"}"); }
+                            catch (TargetParameterCountException) { props.Add($"{p.Name}=error"); }
                         }
-                        catch (TargetParameterCountException)
-                        {
-                            sb.AppendLine($"  {p.Name}: (ошибка чтения)");
-                        }
+                        sb.Append(string.Join(",", props));
                     }
+
+                    return sb.ToString();
                 }
-                sb.AppendLine();
+
+                var hw = details.Result.Hardware;
+                foreach (var prop in hw.GetType().GetProperties())
+                {
+                    if (prop.GetIndexParameters().Length > 0) continue;
+                    try { parts.Add(DumpSection(prop.Name, prop.GetValue(hw))); }
+                    catch (TargetParameterCountException) { parts.Add($"{prop.Name}=error"); }
+                }
+
+                message = string.Join(";", parts);
             }
 
-            var hw = details.Result.Hardware;
-            foreach (var prop in hw.GetType().GetProperties())
+            // --- 5. Упаковка в JSON и отправка ---
+            var payload = new JsonExceptions
             {
-                DumpSection(prop.Name, prop.GetValue(hw));
-            }
+                id = user ?? "",
+                message = message,
+                time = DateTime.Now.ToString()
+            };
 
-            return sb.ToString();
+            var json = JsonSerializer.Serialize(payload);
+
+            await WriterAsync(json, stream);
+
         }
     }
 }
