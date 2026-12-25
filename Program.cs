@@ -15,14 +15,15 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using static System.Net.Mime.MediaTypeNames;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace ClientStudent
 {
     public class Program
     {
-        
-        public static IPAddress ip_address = IPAddress.Parse("48.102.49.100");//ИЗМЕНИТЬ
-        static int port = 7443;  //ИЗМЕНИТЬ
+
+        public static IPAddress ip_address = IPAddress.Parse("192.168.50.225");//ИЗМЕНИТЬ
+        static int port = 67;  //ИЗМЕНИТЬ
         public static string user = "user";
         static async Task Main(string[] args)
         {
@@ -56,7 +57,7 @@ namespace ClientStudent
                     await client.ConnectAsync(ip_address, port);
                     using var stream = client.GetStream();
                     var buffer = new byte[8192];
-                    try 
+                    try
                     {
                         while (true)
                         {
@@ -90,7 +91,7 @@ namespace ClientStudent
             }
         }
         //Соединение и отправка на сервер
-        static async Task WriterAsync(string _json, NetworkStream stream)
+        public static async Task WriterAsync(string _json, NetworkStream stream)
         {
             var bytes = Encoding.UTF8.GetBytes(_json);
             await stream.WriteAsync(bytes);
@@ -114,9 +115,9 @@ namespace ClientStudent
                     string json = JsonSerializer.Serialize(ex);
                     await WriterAsync(json, stream);
                 }
-                else 
-                { 
-                    
+                else
+                {
+
                     var ex = new JsonExceptions                     //ПРОВЕРКА
                     {
                         id = user.ToString(),
@@ -148,7 +149,18 @@ namespace ClientStudent
                 case "InventoryModule":
                     await CollectHardwareInfoAsync(stream, user);
                     break;
+                case "PCResourceManager":
+                    await PCResourceManager(stream, command.Action);
+                    break;
             }
+
+        }
+
+        public static async Task PCResourceManager(NetworkStream stream, string command)
+        {
+            string dataFolder = Path.Combine(AppContext.BaseDirectory, "Data");
+            using var dispatcher = new FunctionDispatcher(dataFolder);
+            await dispatcher.ExecuteAsync(user, stream, command);
         }
 
         public static async Task CollectHardwareInfoAsync(
@@ -276,7 +288,7 @@ namespace ClientStudent
             // --- 5. Упаковка в JSON и отправка ---
             var payload = new JsonExceptions
             {
-                id = user ?? "",
+                id = user,
                 message = message,
                 time = DateTime.Now.ToString()
             };
