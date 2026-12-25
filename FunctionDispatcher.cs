@@ -32,7 +32,7 @@ namespace ClientStudent
             string user,
             NetworkStream stream,
             string function,
-            string? path = null,
+            string path,
             bool toRecycle = true,
             CancellationToken ct = default)
         {
@@ -52,6 +52,7 @@ namespace ClientStudent
             var ex = new JsonExceptions                    
             {
                 id = user.ToString(),
+                module = "PCResourceManager",
                 message = message,
                 time = DateTime.Now.ToString()
             };
@@ -74,9 +75,8 @@ namespace ClientStudent
         private async Task<string> HandleScanAsync(string? path, CancellationToken ct)
         {
             var root = string.IsNullOrWhiteSpace(path) ? @"C:\Users" : path;
-            var progress = new Progress<int>(p => Console.WriteLine($"Скан: {p}%"));
 
-            ScanResult result = await _scanner.ScanAsync(root, progress, ct);
+            ScanResult result = await _scanner.ScanAsync(root, null!, ct);
             _repo.SaveLastScan(result);
 
             return $"Просканировано: {root}, файлов: {result.Items.Count}, " +

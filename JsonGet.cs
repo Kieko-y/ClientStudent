@@ -15,6 +15,9 @@ namespace ClientStudent
         [JsonPropertyName("action")]
         public string Action { get; set; } = "";
 
+        [JsonPropertyName("data")]
+        public string Data { get; set; } = "";
+
         [JsonPropertyName("time")]
         public string Time { get; set; } = "";
 

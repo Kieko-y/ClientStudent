@@ -77,7 +77,8 @@ namespace ClientStudent
                         var ex = new JsonExceptions
                         {
                             id = user.ToString(),
-                            message = "JsonException",
+                            module = null,
+                            message = "JsonException1",
                             time = DateTime.Now.ToString()
                         };
                         string json = JsonSerializer.Serialize(ex);
@@ -109,7 +110,8 @@ namespace ClientStudent
                     var ex = new JsonExceptions
                     {
                         id = user.ToString(),
-                        message = "JsonException",
+                        module = null,
+                        message = "JsonException2",
                         time = DateTime.Now.ToString()
                     };
                     string json = JsonSerializer.Serialize(ex);
@@ -121,6 +123,7 @@ namespace ClientStudent
                     var ex = new JsonExceptions                     //ПРОВЕРКА
                     {
                         id = user.ToString(),
+                        module = null,
                         message = "JsonGet",
                         time = DateTime.Now.ToString()
                     };
@@ -135,7 +138,8 @@ namespace ClientStudent
                 var ex = new JsonExceptions
                 {
                     id = user.ToString(),
-                    message = "JsonException",
+                    module = null,
+                    message = "JsonException3",
                     time = DateTime.Now.ToString()
                 };
                 string json = JsonSerializer.Serialize(ex);
@@ -150,17 +154,17 @@ namespace ClientStudent
                     await CollectHardwareInfoAsync(stream, user);
                     break;
                 case "PCResourceManager":
-                    await PCResourceManager(stream, command.Action);
+                    await PCResourceManager(stream, command.Action, command.Data);
                     break;
             }
 
         }
 
-        public static async Task PCResourceManager(NetworkStream stream, string command)
+        public static async Task PCResourceManager(NetworkStream stream, string command, string? data)
         {
             string dataFolder = Path.Combine(AppContext.BaseDirectory, "Data");
             using var dispatcher = new FunctionDispatcher(dataFolder);
-            await dispatcher.ExecuteAsync(user, stream, command);
+            await dispatcher.ExecuteAsync(user, stream, command, data);
         }
 
         public static async Task CollectHardwareInfoAsync(
@@ -289,6 +293,7 @@ namespace ClientStudent
             var payload = new JsonExceptions
             {
                 id = user,
+                module = "InventoryModule",
                 message = message,
                 time = DateTime.Now.ToString()
             };
